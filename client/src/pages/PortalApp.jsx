@@ -1,288 +1,218 @@
-import { useEffect, useMemo, useState } from "react";
-import { NavLink, Route, Routes, useNavigate, useParams } from "react-router-dom";
+import { Menu } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import { api } from "../api.js";
+import AccountPage from "../account/AccountPage.jsx";
+import CartPage from "../cart/CartPage.jsx";
+import CataloguePage from "../catalogue/CataloguePage.jsx";
+import OrderDetailPage from "../orders/OrderDetailPage.jsx";
+import OrdersPage from "../orders/OrdersPage.jsx";
+import HomePage from "../portal/HomePage.jsx";
+import MachinesPage from "../portal/MachinesPage.jsx";
+import PortalSidebar from "../portal/PortalSidebar.jsx";
+import "../portal.css";
+
+const RAIL_STORAGE_KEY = "portal-rail-collapsed";
 
 export default function PortalApp({ session, onLogout }) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [labName, setLabName] = useState("");
+  const [labCode, setLabCode] = useState("");
+  const [cartCount, setCartCount] = useState(0);
+  const [railCollapsed, setRailCollapsed] = useState(() => localStorage.getItem(RAIL_STORAGE_KEY) === "1");
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const [isNarrow, setIsNarrow] = useState(
+    () => typeof window !== "undefined" && window.matchMedia("(max-width: 860px)").matches,
+  );
+  const menuToggleRef = useRef(null);
+
+  async function refreshCart() {
+    try {
+      const cart = await api("/portal/cart");
+      setCartCount(cart.lines.length);
+    } catch {
+      setCartCount(0);
+    }
+  }
+
+  useEffect(() => {
+    api("/portal/home")
+      .then((data) => {
+        setLabName(data.customer?.legalName ?? "");
+        setLabCode(data.customer?.code ?? "");
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    refreshCart();
+  }, [location.pathname]);
+
+  useEffect(() => {
+    setDrawerOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 860px)");
+    function syncNarrow() {
+      setIsNarrow(media.matches);
+      if (!media.matches) {
+        setDrawerOpen(false);
+      }
+    }
+    syncNarrow();
+    media.addEventListener("change", syncNarrow);
+    return () => media.removeEventListener("change", syncNarrow);
+  }, []);
+
+  useEffect(() => {
+    if (!drawerOpen) {
+      return undefined;
+    }
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, [drawerOpen]);
+
+  useEffect(() => {
+    if (!drawerOpen && !confirmSignOut) {
+      return undefined;
+    }
+    function onKey(event) {
+      if (event.key !== "Escape") {
+        return;
+      }
+      if (confirmSignOut) {
+        setConfirmSignOut(false);
+        return;
+      }
+      setDrawerOpen(false);
+      menuToggleRef.current?.focus();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [drawerOpen, confirmSignOut]);
+
   async function logout() {
     await api("/auth/logout", { method: "POST" });
     onLogout();
   }
 
-  return (
-    <div className="portal-shell">
-      <header className="portal-main">
-        <div className="topbar">
-          <div>
-            <h1>DiagnosticIQ</h1>
-            <p className="muted">{session.username}</p>
-          </div>
-          <button className="btn secondary" type="button" onClick={logout}>
-            Sign out
-          </button>
-        </div>
-      </header>
-      <main className="portal-main">
-        <Routes>
-          <Route path="/" element={<Home />} />
-          <Route path="/machines" element={<Machines />} />
-          <Route path="/products" element={<Products />} />
-          <Route path="/cart" element={<Cart />} />
-          <Route path="/orders" element={<Orders />} />
-          <Route path="/orders/:id" element={<OrderDetail />} />
-          <Route path="/account" element={<Account />} />
-        </Routes>
-      </main>
-      <nav className="bottom-nav">
-        <NavLink to="/portal" end>
-          Home
-        </NavLink>
-        <NavLink to="/portal/machines">Machines</NavLink>
-        <NavLink to="/portal/products">Products</NavLink>
-        <NavLink to="/portal/orders">Orders</NavLink>
-        <NavLink to="/portal/account">Account</NavLink>
-      </nav>
-    </div>
-  );
-}
-
-function Home() {
-  const [data, setData] = useState(null);
-  const navigate = useNavigate();
-  useEffect(() => {
-    api("/portal/home").then(setData);
-  }, []);
-  if (!data) return <p className="muted">Loading lab…</p>;
-  return (
-    <>
-      <h2>{data.customer.legalName}</h2>
-      <p className="muted">Order reagents that match the machines installed at this lab.</p>
-      <button className="btn" type="button" onClick={() => navigate("/portal/products")}>
-        Browse catalogue
-      </button>
-      <section className="panel" style={{ marginTop: "1rem" }}>
-        <h3>Recent orders</h3>
-        {data.orders.length === 0 ? <p className="muted">No submitted orders yet.</p> : null}
-        {data.orders.map((order) => (
-          <p key={order._id}>
-            {order.orderNumber} · {order.status}
-          </p>
-        ))}
-      </section>
-    </>
-  );
-}
-
-function Machines() {
-  const [machines, setMachines] = useState([]);
-  useEffect(() => {
-    api("/portal/machines").then((data) => setMachines(data.machines));
-  }, []);
-  return (
-    <>
-      <h2>Installed machines</h2>
-      {machines.map((machine) => (
-        <article className="panel product" key={machine._id}>
-          <strong>{machine.modelName}</strong>
-          <span className="muted">
-            {machine.serialNumber} · {machine.ownershipType}
-          </span>
-        </article>
-      ))}
-    </>
-  );
-}
-
-function Products() {
-  const [items, setItems] = useState([]);
-  const [qty, setQty] = useState({});
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
-  const navigate = useNavigate();
-
-  useEffect(() => {
-    api("/portal/catalogue")
-      .then((data) => setItems(data.items))
-      .catch((err) => setError(err.message));
-  }, []);
-
-  async function add(item) {
-    setError("");
-    try {
-      await api("/portal/cart", {
-        method: "POST",
-        body: JSON.stringify({
-          packId: item.packId,
-          quantity: Number(qty[item.packId] ?? item.minimumQuantity),
-        }),
-      });
-      setMessage(`${item.productName} added to cart.`);
-    } catch (err) {
-      setError(err.message);
-    }
+  function toggleRail() {
+    setRailCollapsed((current) => {
+      const next = !current;
+      localStorage.setItem(RAIL_STORAGE_KEY, next ? "1" : "0");
+      return next;
+    });
   }
 
   return (
-    <>
-      <div className="topbar">
-        <h2>Catalogue</h2>
-        <button className="btn secondary" type="button" onClick={() => navigate("/portal/cart")}>
-          Cart
-        </button>
-      </div>
-      {error ? <div className="alert error">{error}</div> : null}
-      {message ? <div className="alert ok">{message}</div> : null}
-      {items.map((item) => (
-        <article className="panel product" key={item.packId}>
-          <strong>
-            {item.productName} · {item.packLabel}
-          </strong>
-          <span className="muted">
-            {item.productCode} · HSN {item.hsnCode} · GST {item.gstRate}%
-          </span>
-          <span>{item.unitRate ? `₹${item.unitRate} exclusive of GST` : "Price unavailable"}</span>
-          <span className="muted">
-            Min {item.minimumQuantity}, multiple {item.orderMultiple}
-          </span>
-          <div className="row-actions">
-            <input
-              type="number"
-              value={qty[item.packId] ?? item.minimumQuantity}
-              onChange={(event) => setQty({ ...qty, [item.packId]: event.target.value })}
-            />
-            <button className="btn" type="button" disabled={!item.unitRate} onClick={() => add(item)}>
-              Add to cart
+    <div
+      className={`portal-shell${railCollapsed ? " is-rail-collapsed" : ""}${drawerOpen ? " is-drawer-open" : ""}`}
+    >
+      {drawerOpen ? (
+        <button
+          className="portal-rail-backdrop"
+          type="button"
+          aria-label="Close navigation"
+          onClick={() => {
+            setDrawerOpen(false);
+            menuToggleRef.current?.focus();
+          }}
+        />
+      ) : null}
+
+      <PortalSidebar
+        labName={labName}
+        labCode={labCode}
+        username={session.username}
+        cartCount={cartCount}
+        collapsed={railCollapsed}
+        drawerOpen={drawerOpen}
+        inertWhenClosed={isNarrow && !drawerOpen}
+        onToggleCollapsed={toggleRail}
+        onCloseDrawer={() => {
+          setDrawerOpen(false);
+          menuToggleRef.current?.focus();
+        }}
+        onNavigate={() => setDrawerOpen(false)}
+        onSignOutRequest={() => setConfirmSignOut(true)}
+      />
+
+      <div className="portal-stage">
+        <header className="portal-top">
+          <button
+            ref={menuToggleRef}
+            className="portal-menu-toggle"
+            type="button"
+            aria-expanded={drawerOpen}
+            aria-controls="portal-sidebar"
+            aria-label={drawerOpen ? "Close navigation" : "Open navigation"}
+            onClick={() => setDrawerOpen((open) => !open)}
+          >
+            <Menu aria-hidden="true" />
+          </button>
+          <div className="portal-top-brand">
+            <p className="portal-product">DiagnosticIQ</p>
+            <strong>{labName || session.username}</strong>
+          </div>
+          <div className="portal-mast-actions">
+            <button className="portal-cart-link" type="button" onClick={() => navigate("/portal/cart")}>
+              Cart{cartCount > 0 ? ` ${cartCount}` : ""}
             </button>
           </div>
-        </article>
-      ))}
-    </>
-  );
-}
+        </header>
+        <main
+          className={`portal-main${location.pathname === "/portal/products" ? " portal-main-catalogue" : ""}${
+            location.pathname === "/portal" ? " portal-main-home" : ""
+          }${location.pathname === "/portal/machines" ? " portal-main-machines" : ""}${
+            location.pathname === "/portal/cart" ? " portal-main-cart" : ""
+          }${location.pathname.startsWith("/portal/orders") ? " portal-main-orders" : ""}${
+            location.pathname === "/portal/account" ? " portal-main-account" : ""
+          }`}
+        >
+          <Routes>
+            <Route path="/" element={<HomePage />} />
+            <Route path="/machines" element={<MachinesPage />} />
+            <Route
+              path="/products"
+              element={<CataloguePage onCartChange={refreshCart} />}
+            />
+            <Route path="/cart" element={<CartPage onCartChange={refreshCart} />} />
+            <Route path="/orders" element={<OrdersPage />} />
+            <Route path="/orders/:id" element={<OrderDetailPage />} />
+            <Route path="/account" element={<AccountPage onLabNameChange={setLabName} />} />
+          </Routes>
+        </main>
+      </div>
 
-function Cart() {
-  const [cart, setCart] = useState(null);
-  const [error, setError] = useState("");
-  const navigate = useNavigate();
-  const idempotencyKey = useMemo(() => crypto.randomUUID(), []);
-
-  async function load() {
-    setCart(await api("/portal/cart"));
-  }
-
-  useEffect(() => {
-    load().catch((err) => setError(err.message));
-  }, []);
-
-  async function submit() {
-    setError("");
-    try {
-      const data = await api("/portal/cart/submit", {
-        method: "POST",
-        body: JSON.stringify({ idempotencyKey }),
-      });
-      navigate(`/portal/orders/${data.order.id}`);
-    } catch (err) {
-      setError(err.message);
-    }
-  }
-
-  if (!cart) return <p className="muted">Loading cart…</p>;
-
-  return (
-    <>
-      <h2>Cart</h2>
-      {error ? <div className="alert error">{error}</div> : null}
-      {cart.lines.length === 0 ? <p className="muted">Add packs from the catalogue.</p> : null}
-      {cart.lines.map((line) => (
-        <article className="panel product" key={line.id}>
-          <strong>
-            {line.productName} · {line.packLabel}
-          </strong>
-          <span>
-            Qty {line.quantity} · ₹{line.unitRate}
-          </span>
-          {line.tax ? (
-            <span className="muted">
-              Taxable ₹{line.tax.taxableValue} · CGST ₹{line.tax.cgstAmount} · SGST ₹{line.tax.sgstAmount} · IGST ₹
-              {line.tax.igstAmount} · Line ₹{line.tax.lineTotal}
-            </span>
-          ) : (
-            <span className="alert error">This line cannot be taxed yet.</span>
-          )}
-        </article>
-      ))}
-      <p>
-        <strong>Total ₹{cart.total}</strong>
-      </p>
-      <button className="btn" type="button" disabled={cart.lines.length === 0} onClick={submit}>
-        Submit order
-      </button>
-    </>
-  );
-}
-
-function Orders() {
-  const [orders, setOrders] = useState([]);
-  const navigate = useNavigate();
-  useEffect(() => {
-    api("/portal/orders").then((data) => setOrders(data.orders));
-  }, []);
-  return (
-    <>
-      <h2>Orders</h2>
-      {orders.map((order) => (
-        <article className="panel product" key={order._id}>
-          <button className="btn secondary" type="button" onClick={() => navigate(`/portal/orders/${order._id}`)}>
-            {order.orderNumber} · {order.status}
-          </button>
-        </article>
-      ))}
-    </>
-  );
-}
-
-function OrderDetail() {
-  const { id } = useParams();
-  const [order, setOrder] = useState(null);
-  useEffect(() => {
-    api(`/portal/orders/${id}`).then((data) => setOrder(data.order));
-  }, [id]);
-  if (!order) return <p className="muted">Loading order…</p>;
-  return (
-    <>
-      <h2>{order.orderNumber}</h2>
-      <p className="pill">{order.status}</p>
-      {order.lines.map((line) => (
-        <article className="panel product" key={line.id}>
-          <strong>
-            {line.productName} · {line.packLabel}
-          </strong>
-          <span>
-            Snapshot qty {line.quantity}
-            {line.effectiveQuantity !== line.quantity ? ` · Effective qty ${line.effectiveQuantity}` : ""}
-          </span>
-          <span className="muted">
-            ₹{line.unitRate} · CGST ₹{line.cgstAmount} · SGST ₹{line.sgstAmount} · IGST ₹{line.igstAmount} · Total ₹
-            {line.lineTotal}
-          </span>
-        </article>
-      ))}
-    </>
-  );
-}
-
-function Account() {
-  const [data, setData] = useState(null);
-  useEffect(() => {
-    api("/portal/account").then(setData);
-  }, []);
-  if (!data) return <p className="muted">Loading account…</p>;
-  return (
-    <section className="panel">
-      <h2>{data.customer.legalName}</h2>
-      <p>{data.user.username}</p>
-      <p className="muted">{data.user.email}</p>
-    </section>
+      {confirmSignOut ? (
+        <div className="portal-dialog-backdrop" onClick={() => setConfirmSignOut(false)}>
+          <div
+            className="portal-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="portal-signout-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h2 id="portal-signout-title">Sign out?</h2>
+            <p>You will need to sign in again to open this laboratory portal.</p>
+            <div className="portal-dialog-actions">
+              <button className="btn secondary" type="button" onClick={() => setConfirmSignOut(false)}>
+                Cancel
+              </button>
+              <button className="btn" type="button" onClick={logout}>
+                Sign out
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
   );
 }

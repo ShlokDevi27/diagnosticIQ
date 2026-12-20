@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 
 import argon2 from "argon2";
 
-import { PlatformSession, PlatformUser, Session, User } from "./models.js";
+import { Customer, CustomerUser, PlatformSession, PlatformUser, Session, User } from "./models.js";
 
 const COOKIE = "diq_session";
 const MAX_AGE_MS = 1000 * 60 * 60 * 12;
@@ -62,10 +62,33 @@ async function findAccount(identifier) {
   return null;
 }
 
+async function customerLabIsActive(user) {
+  if (user.role !== "customer") {
+    return true;
+  }
+  const mapping = await CustomerUser.findOne({
+    tenantId: user.tenantId,
+    userId: user._id,
+  });
+  if (!mapping) {
+    return true;
+  }
+  const customer = await Customer.findOne({
+    _id: mapping.customerId,
+    tenantId: user.tenantId,
+    deletedAt: null,
+  });
+  return Boolean(customer?.isActive);
+}
+
 export async function login(identifier, password) {
   const found = await findAccount(identifier);
   if (!found || !(await verifyPassword(found.account.passwordHash, password))) {
     return null;
+  }
+
+  if (found.kind === "tenant" && !(await customerLabIsActive(found.account))) {
+    return { blocked: true, error: "This lab is inactive. Contact your distributor." };
   }
 
   const token = randomBytes(32).toString("hex");
@@ -150,6 +173,9 @@ export async function loadSession(req) {
     deletedAt: null,
   });
   if (!user) {
+    return null;
+  }
+  if (!(await customerLabIsActive(user))) {
     return null;
   }
   return publicTenantSession(user);

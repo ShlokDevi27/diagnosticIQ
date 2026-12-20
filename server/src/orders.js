@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 
 import {
   Branch,
+  Customer,
   CustomerUser,
   DeliveryAddress,
   IdempotencyKey,
@@ -37,6 +38,14 @@ export async function labForUser(session) {
   });
   if (!mapping) {
     throw new OrderError("This account is not linked to a lab.", 403);
+  }
+  const customer = await Customer.findOne({
+    _id: mapping.customerId,
+    tenantId: session.tenantId,
+    deletedAt: null,
+  });
+  if (!customer?.isActive) {
+    throw new OrderError("This lab is inactive.", 403);
   }
   return mapping;
 }
@@ -218,18 +227,33 @@ export async function cartView(session) {
   for (const line of lines) {
     views.push(await lineView(session, lab.customerId, line, tenant, address, onDate));
   }
-  const totalPaise = views.reduce((sum, line) => {
-    if (!line.tax) {
-      return sum;
-    }
-    return sum + parseMoney(line.tax.lineTotal);
-  }, 0n);
+  const taxedLines = views.filter((line) => line.tax);
+  const sumTaxField = (field) =>
+    taxedLines.reduce((sum, line) => sum + parseMoney(line.tax[field]), 0n);
+  const subtotalPaise = sumTaxField("taxableValue");
+  const cgstPaise = sumTaxField("cgstAmount");
+  const sgstPaise = sumTaxField("sgstAmount");
+  const igstPaise = sumTaxField("igstAmount");
+  const totalPaise = sumTaxField("lineTotal");
 
   return {
     orderId: String(draft._id),
     deliveryState: address?.state ?? "",
     distributorState: tenant?.state ?? "",
+    delivery: address
+      ? {
+          addressLine: address.addressLine,
+          city: address.city,
+          state: address.state,
+          pincode: address.pincode,
+        }
+      : null,
     lines: views,
+    subtotal: formatMoney(subtotalPaise),
+    cgstTotal: formatMoney(cgstPaise),
+    sgstTotal: formatMoney(sgstPaise),
+    igstTotal: formatMoney(igstPaise),
+    taxTotal: formatMoney(cgstPaise + sgstPaise + igstPaise),
     total: formatMoney(totalPaise),
   };
 }
@@ -437,4 +461,35 @@ export async function serializeOrder(tenantId, order) {
       createdAt: event.createdAt,
     })),
   };
+}
+
+export async function portalOrderSummaries(session, customerId) {
+  const orders = await Order.find({
+    tenantId: session.tenantId,
+    customerId,
+    status: { $ne: "draft" },
+  }).sort({ createdAt: -1 });
+
+  const summaries = [];
+  for (const order of orders) {
+    const detail = await serializeOrder(session.tenantId, order);
+    const totalPaise = detail.lines.reduce((sum, line) => {
+      const amount = line.effectiveTax?.lineTotal ?? line.lineTotal;
+      if (amount == null || amount === "") {
+        return sum;
+      }
+      return sum + parseMoney(amount);
+    }, 0n);
+    const itemCount = detail.lines.reduce((sum, line) => sum + (line.effectiveQuantity ?? line.quantity ?? 0), 0);
+    summaries.push({
+      _id: detail.id,
+      id: detail.id,
+      orderNumber: detail.orderNumber,
+      status: detail.status,
+      createdAt: detail.createdAt,
+      itemCount,
+      total: formatMoney(totalPaise),
+    });
+  }
+  return summaries;
 }

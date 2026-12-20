@@ -34,6 +34,11 @@ Put your Atlas connection string in `server/.env` as `MONGODB_URI`, then run `np
 | Company Admin | `northstar.admin` | `DiagnosticIQ!2026` |
 | Customer (City Path Lab, Gujarat) | `citylab` | `DiagnosticIQ!2026` |
 | Customer (Metro Hospital, Maharashtra) | `metrohosp` | `DiagnosticIQ!2026` |
+| Customer (Riverdale Diagnostics, Gujarat) | `riverdale` | `DiagnosticIQ!2026` |
+| Customer (Prime Care Lab, Maharashtra) | `primelab` | `DiagnosticIQ!2026` |
+| Customer (Oasis Hospital Lab, Rajasthan) | `oasislab` | `DiagnosticIQ!2026` |
+
+City, Metro, Riverdale, and Prime have contracted customer prices. Oasis uses the default pack rates.
 
 Login accepts username, email, or mobile.
 
